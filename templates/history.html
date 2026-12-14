@@ -1,0 +1,103 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Chat History - AI PDF Study Assistant</title>
+
+    <link rel="stylesheet"
+          href="{{ url_for('static', filename='style.css') }}">
+</head>
+
+<body>
+
+<div class="container">
+
+    <h1>Chat History</h1>
+
+    <p class="subtitle">
+        Review your previous questions and AI-generated answers.
+    </p>
+
+    <a href="/" style="color:#a78bfa; text-decoration:none;">
+        <nav style="
+            display:flex;
+            justify-content:center;
+            gap:25px;
+            margin-bottom:35px;
+        ">
+            <a href="/" style="color:#a78bfa; text-decoration:none;">
+                💬 AI Chat
+            </a>
+
+            <a href="/quiz" style="color:#a78bfa; text-decoration:none;">
+    📝 Take Quiz
+</a>
+
+            <a href="/history" style="color:#a78bfa; text-decoration:none;">
+                📚 Chat History
+            </a>
+        </nav>
+    </a>
+
+    <div class="chat-box" style="margin-top:25px;">
+
+        {% if history %}
+
+            {% for chat in history %}
+
+                <div style="
+                    background:#0e172a;
+                    border:1px solid #293650;
+                    border-radius:12px;
+                    padding:20px;
+                    margin-bottom:20px;
+                ">
+
+                    <p style="color:#a78bfa; margin-bottom:10px;">
+                        Question {{ loop.index }}
+                    </p>
+
+                    <h3 style="margin-bottom:15px;">
+                        {{ chat.question }}
+                    </h3>
+
+                    <p style="color:#cbd5e1; white-space:pre-wrap; line-height:1.8;">
+                        {{ chat.answer }}
+                    </p>
+
+                    {% if chat.pages %}
+                        <p style="color:#94a3b8; margin-top:15px;">
+                            Source pages: {{ chat.pages }}
+                        </p>
+                    {% endif %}
+
+                    <p style="
+                        color:#64748b;
+                        font-size:12px;
+                        margin-top:12px;
+                    ">
+                        {{ chat.created_at }}
+                    </p>
+
+                </div>
+
+            {% endfor %}
+
+        {% else %}
+
+            <h3>No chat history yet.</h3>
+
+            <p style="color:#94a3b8; margin-top:10px;">
+                Ask your first question to start building your history.
+            </p>
+
+        {% endif %}
+
+    </div>
+
+</div>
+
+</body>
+</html>

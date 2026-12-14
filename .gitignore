@@ -1,0 +1,22 @@
+# Environment variables
+.env
+
+# Virtual environment
+.venv/
+venv/
+
+# Python cache
+__pycache__/
+*.pyc
+
+# Uploaded PDF files
+uploads/*
+
+# ChromaDB
+chroma_db/
+
+# SQLite database
+chat_history.db
+
+# IDE files
+.vscode/

@@ -1,0 +1,210 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>PDF Quiz Generator</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body class="quiz-page">
+
+    <nav>
+        <a href="/">AI Chat</a>
+        <a href="/history">Chat History</a>
+        <a href="/quiz">Take Quiz</a>
+    </nav>
+
+    <div class="container">
+
+        <h1>PDF Quiz Generator</h1>
+
+        <p>{{ message }}</p>
+
+        {% if pdf_name %}
+        <div class="uploaded-file">
+            <h3>Uploaded PDF</h3>
+            <p>📄 {{ pdf_name }}</p>
+            <p>Your PDF is ready for quiz generation.</p>
+        </div>
+        {% endif %}
+
+        <div id="quiz-area">
+            <h2>Test Your Knowledge</h2>
+
+            <p>
+                Generate 10 multiple-choice questions from your uploaded PDF.
+                Answer them and check your score.
+            </p>
+
+            <button id="generate-btn" type="button"
+                onclick="generateQuiz()">
+                Generate 10 Questions
+            </button>
+        </div>
+
+        <button id="submit-btn" type="button"
+                onclick="submitQuiz()" style="display:none;">
+            Submit Quiz
+        </button>
+
+<div id="result-area"></div>
+
+        <p id="quiz-message"></p>
+
+        <div id="questions-area"></div>
+
+    </div>
+
+    
+<script>
+let currentQuiz = [];
+
+async function generateQuiz() {
+
+    const button = document.getElementById("generate-btn");
+    const message = document.getElementById("quiz-message");
+    const questionsArea = document.getElementById("questions-area");
+    document.getElementById("result-area").innerHTML = "";
+    questionsArea.style.display = "block";
+    document.getElementById("submit-btn").style.display = "none";
+
+    button.disabled = true;
+    button.innerText = "Generating questions...";
+    message.innerText = "Gemini is preparing your quiz...";
+    questionsArea.innerHTML = "";
+
+    try {
+
+        const response = await fetch("/generate-quiz", {
+            method: "POST"
+        });
+
+        const data = await response.json();
+
+        if (!response.ok) {
+            throw new Error(data.error || "Quiz generation failed.");
+        }
+
+        // Remove JSON markdown formatting
+        let result = data.result.trim();
+
+        result = result
+            .replace(/^```json\s*/i, "")
+            .replace(/^```\s*/, "")
+            .replace(/\s*```$/, "");
+
+        // Convert JSON text into JavaScript object
+        const quizData = JSON.parse(result);
+
+        currentQuiz = quizData.questions;
+
+        if (!Array.isArray(currentQuiz) || currentQuiz.length === 0) {
+            throw new Error("No questions were generated.");
+        }
+
+        // Display questions
+        currentQuiz.forEach((q, index) => {
+
+            const card = document.createElement("div");
+            card.className = "quiz-question";
+
+            const heading = document.createElement("h3");
+            heading.textContent = `${index + 1}. ${q.question}`;
+            card.appendChild(heading);
+
+            Object.entries(q.options).forEach(([key, value]) => {
+
+                const label = document.createElement("label");
+
+                const radio = document.createElement("input");
+                radio.type = "radio";
+                radio.name = `question_${index}`;
+                radio.value = key;
+
+                const optionText = document.createElement("span");
+                optionText.textContent = ` ${key}. ${value}`;
+
+                label.appendChild(radio);
+                label.appendChild(optionText);
+
+                card.appendChild(label);
+                card.appendChild(document.createElement("br"));
+            });
+
+            questionsArea.appendChild(card);
+        });
+
+        message.innerText =
+            `${currentQuiz.length} questions generated successfully!`;
+
+    } catch (error) {
+
+        message.innerText = "Error: " + error.message;
+
+    }
+
+    document.getElementById("submit-btn").style.display = "block";
+
+    button.disabled = false;
+    button.innerText = "Generate 10 Questions";
+}
+
+
+function submitQuiz() {
+
+    if (currentQuiz.length === 0) {
+        alert("Please generate a quiz first.");
+        return;
+    }
+
+    let score = 0;
+    let resultHTML = "";
+
+    currentQuiz.forEach((q, index) => {
+
+        const selected = document.querySelector(
+            `input[name="question_${index}"]:checked`
+        );
+
+        const userAnswer = selected ? selected.value : null;
+        const correctAnswer = q.correct_answer;
+
+        if (userAnswer === correctAnswer) {
+            score++;
+        }
+
+        resultHTML += `
+            <div class="quiz-question">
+                <h3>Question ${index + 1}</h3>
+                <p>${q.question}</p>
+                <p>Your answer: ${userAnswer || "Not answered"}</p>
+                <p>Correct answer: ${correctAnswer}</p>
+                <p>${userAnswer === correctAnswer ? "Correct!" : "Incorrect"}</p>
+                <p>Explanation: ${q.explanation}</p>
+            </div>
+        `;
+    });
+
+    document.getElementById("result-area").innerHTML = `
+        <h2>Your Quiz Result</h2>
+        <h3>Score: ${score} / ${currentQuiz.length}</h3>
+        ${resultHTML}
+    `;
+
+    // Hide submitted questions
+    document.getElementById("questions-area").style.display = "none";
+
+    // Hide submit button
+    document.getElementById("submit-btn").style.display = "none";
+
+    // Allow the student to generate another quiz manually
+    const generateButton = document.getElementById("generate-btn");
+    generateButton.disabled = false;
+    generateButton.innerText = "Generate Another 10 Questions";
+}
+
+</script>
+
+</body>
+</html>

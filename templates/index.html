@@ -1,0 +1,162 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AI PDF Study Assistant</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+
+<body>
+
+<div class="container">
+
+    <nav style="
+    display:flex;
+    justify-content:center;
+    gap:25px;
+    margin-bottom:35px;
+">
+    <a href="/" style="color:#a78bfa; text-decoration:none;">
+        💬 AI Chat
+    </a>
+
+    <a href="/quiz" style="color:#a78bfa; text-decoration:none;">
+    📝 Take Quiz
+</a>
+
+    <a href="/history" style="color:#a78bfa; text-decoration:none;">
+        📚 Chat History
+    </a>
+</nav>
+
+    <h1>AI PDF Study Assistant</h1>
+
+    <p class="subtitle">
+        Upload your study material and ask questions.
+        Get simple AI-powered explanations.
+    </p>
+
+    <!-- PDF Upload Section -->
+    <div class="upload-box">
+
+        <h2>📄 Upload Your PDF</h2>
+
+        <form action="/upload" method="POST" enctype="multipart/form-data">
+
+            <input
+                type="file"
+                name="pdf"
+                accept=".pdf"
+                required
+            >
+
+            <button type="submit">Upload PDF</button>
+
+        </form>
+
+        {% with messages = get_flashed_messages() %}
+            {% for msg in messages %}
+                <p style="margin-top: 20px; color: #a78bfa;">
+                    {{ msg }}
+                </p>
+            {% endfor %}
+        {% endwith %}
+
+        {% if message %}
+            <p style="margin-top: 20px; color: #a78bfa;">
+                {{ message }}
+            </p>
+        {% endif %}
+
+    </div>
+
+
+    <!-- Chat Section -->
+    <div class="chat-box">
+
+        <h2>💬 Ask Your Question</h2>
+
+        <input
+            type="text"
+            id="question"
+            placeholder="Example: Explain deforestation"
+        >
+
+        <button onclick="askQuestion()" id="askButton">
+            Ask AI
+        </button>
+
+        <div id="answer">
+            Your answer will appear here.
+        </div>
+
+    </div>
+
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+<script>
+
+async function askQuestion() {
+
+    const question = document.getElementById("question").value.trim();
+    const answerBox = document.getElementById("answer");
+    const button = document.getElementById("askButton");
+
+    if (!question) {
+        answerBox.innerText = "Please enter a question.";
+        return;
+    }
+
+    answerBox.innerText = "AI is thinking... Please wait.";
+    button.disabled = true;
+
+    try {
+
+        const response = await fetch("/ask", {
+
+            method: "POST",
+
+            headers: {
+                "Content-Type": "application/json"
+            },
+
+            body: JSON.stringify({
+                question: question
+            })
+
+        });
+
+        const data = await response.json();
+
+        answerBox.innerHTML = marked.parse(data.answer);
+
+        if (data.pages && data.pages.length > 0) {
+            answerBox.innerHTML +=
+            "<p><strong>Source pages:</strong> " +
+            data.pages.join(", ") + "</p>";
+        }
+
+    }
+
+    catch (error) {
+
+        answerBox.innerText =
+            "Something went wrong. Please try again.";
+
+        console.error(error);
+
+    }
+
+    finally {
+        button.disabled = false;
+    }
+
+}
+
+</script>
+
+</body>
+</html>
