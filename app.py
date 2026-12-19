@@ -157,7 +157,7 @@ def ask_question():
 
     try:
         # Step 1: Retrieve relevant PDF chunks
-        results = vectorstore.similarity_search(question, k=30)
+        results = vectorstore.similarity_search(question, k=20)
 
         context_parts = []
         seen = set()
@@ -437,4 +437,4 @@ def generate_quiz():
 
 
 if __name__ == "__main__":
-    app.run(debug=True)
+    app.run(debug=True, use_reloader=False)
