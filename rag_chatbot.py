@@ -11,8 +11,8 @@ load_dotenv()
 # Connect to Gemini
 llm = ChatGoogleGenerativeAI(
     model="gemini-3.5-flash-lite",
-    temperature=0.2,
-    max_output_tokens=500
+    # temperature=0.2,
+    max_output_tokens=4096
 )
 
 # Load the embedding model
@@ -39,7 +39,7 @@ while True:
         break
 
     # Search for relevant information in the PDF
-    results = vectorstore.similarity_search(question, k=4)
+    results = vectorstore.similarity_search(question, k=20)
 
     # Remove exact duplicate chunks
     context_parts = []
@@ -82,6 +82,10 @@ while True:
 
     # Generate answer using Gemini
     response = llm.invoke(prompt)
+    print("\n========== GEMINI RESPONSE INFO ==========")
+    print("Response length:", len(response.content))
+    print("Response metadata:", response.response_metadata)
+    print("==========================================")
 
     # Display readable response
     if isinstance(response.content, str):
