@@ -139,12 +139,16 @@ def upload_pdf():
         )
 
 
+
+
+
 @app.route("/ask", methods=["POST"])
 def ask_question():
 
-    if vectorstore is None:
+    if vectorstore is None or not pdf_chunks:
         return jsonify({
-            "answer": "Please upload a PDF first."
+            "answer": "Please upload a PDF first.",
+            "pages": []
         })
 
     data = request.get_json(silent=True) or {}
@@ -152,94 +156,315 @@ def ask_question():
 
     if not question:
         return jsonify({
-            "answer": "Please enter a question."
+            "answer": "Please enter a question.",
+            "pages": []
         })
 
+    def get_response_text(response):
+        content = response.content
+
+        if isinstance(content, str):
+            return content.strip()
+
+        if isinstance(content, list):
+            parts = []
+
+            for item in content:
+                if isinstance(item, str):
+                    parts.append(item)
+                elif isinstance(item, dict) and item.get("type") == "text":
+                    parts.append(item.get("text", ""))
+
+            return "\n".join(parts).strip()
+
+        return str(content).strip()
+
+    def get_page(doc):
+        try:
+            return int(doc.metadata.get("page", 0)) + 1
+        except (TypeError, ValueError):
+            return 1
+
+    def normalize_token(token):
+        token = token.lower()
+
+        if len(token) > 4 and token.endswith("ies"):
+            return token[:-3] + "y"
+
+        if len(token) > 3 and token.endswith("s"):
+            return token[:-1]
+
+        return token
+
+    def chunk_key(doc):
+        return (
+            get_page(doc),
+            " ".join(doc.page_content.split()).lower()
+        )
+
     try:
-        # Step 1: Retrieve relevant PDF chunks
-        results = vectorstore.similarity_search(question, k=20)
+        # STEP 1: Check the complete PDF size
+        total_chars = sum(
+            len(doc.page_content)
+            for doc in pdf_chunks
+        )
 
-        context_parts = []
-        seen = set()
-        pages = []
+        print("\n========== RETRIEVAL STARTED ==========")
+        print("TOTAL PDF CHUNKS:", len(pdf_chunks))
+        print("TOTAL PDF CHARACTERS:", total_chars)
 
-        for doc in results:
-            content = doc.page_content
-            normalized = " ".join(content.split()).lower()
+        # STEP 2: Select relevant PDF chunks
+        # Small PDFs: examine every chunk.
+        # Large PDFs: combine vector and keyword retrieval.
 
-            if normalized not in seen:
-                seen.add(normalized)
+        MAX_CONTEXT_CHARS = 40000
 
-                page = doc.metadata.get("page", 0) + 1
-                pages.append(page)
+        if (
+            len(pdf_chunks) <= 60
+            and total_chars <= MAX_CONTEXT_CHARS
+        ):
+            selected_docs = list(pdf_chunks)
 
-                context_parts.append(
-                    f"[Page {page}]\n{content}"
+            print("RETRIEVAL MODE: COMPLETE PDF")
+
+        else:
+            print("RETRIEVAL MODE: HYBRID SEARCH")
+
+            selected_indices = set()
+
+            # Build a lookup for the original PDF chunks
+            chunk_lookup = {}
+
+            for index, doc in enumerate(pdf_chunks):
+                chunk_lookup.setdefault(
+                    chunk_key(doc), []
+                ).append(index)
+
+            # A. Semantic search
+            vector_results = vectorstore.similarity_search(
+                question,
+                k=min(12, len(pdf_chunks))
+            )
+
+            for doc in vector_results:
+                for index in chunk_lookup.get(chunk_key(doc), []):
+                    selected_indices.add(index)
+
+            # B. Keyword search across the complete PDF
+            stopwords = {
+                "what", "when", "where", "which", "who",
+                "why", "how", "the", "is", "are", "was",
+                "were", "a", "an", "and", "or", "of",
+                "in", "on", "to", "for", "with", "by",
+                "from", "it", "this", "that", "these",
+                "those", "explain", "define", "definition",
+                "describe", "briefly", "detail", "detailed",
+                "give", "write", "tell", "about", "please"
+            }
+
+            question_tokens = {
+                normalize_token(token)
+                for token in re.findall(
+                    r"[a-zA-Z0-9]+", question.lower()
                 )
+                if len(token) > 2 and token not in stopwords
+            }
+
+            scored_chunks = []
+
+            for index, doc in enumerate(pdf_chunks):
+
+                document_tokens = {
+                    normalize_token(token)
+                    for token in re.findall(
+                        r"[a-zA-Z0-9]+",
+                        doc.page_content.lower()
+                    )
+                }
+
+                score = len(
+                    question_tokens.intersection(document_tokens)
+                )
+
+                if score > 0:
+                    scored_chunks.append((score, index))
+
+            scored_chunks.sort(
+                key=lambda item: item[0],
+                reverse=True
+            )
+
+            # Add the best keyword matches
+            for score, index in scored_chunks[:15]:
+                selected_indices.add(index)
+
+            # C. Include neighbouring chunks to preserve
+            # information split across chunk boundaries.
+            expanded_indices = set(selected_indices)
+
+            for index in selected_indices:
+                if index > 0:
+                    expanded_indices.add(index - 1)
+
+                if index + 1 < len(pdf_chunks):
+                    expanded_indices.add(index + 1)
+
+            selected_docs = [
+                pdf_chunks[index]
+                for index in sorted(expanded_indices)
+            ]
+
+            # Limit context size without splitting chunks
+            limited_docs = []
+            current_size = 0
+
+            for doc in selected_docs:
+                size = len(doc.page_content)
+
+                if current_size + size > MAX_CONTEXT_CHARS:
+                    continue
+
+                limited_docs.append(doc)
+                current_size += size
+
+            selected_docs = limited_docs
+
+            if not selected_docs:
+                selected_docs = vector_results
+
+        print("SELECTED CHUNKS:", len(selected_docs))
+
+        # STEP 3: Prepare context with page numbers
+        context_parts = []
+        available_pages = set()
+        seen = set()
+
+        for doc in selected_docs:
+
+            content = doc.page_content.strip()
+
+            if not content:
+                continue
+
+            page = get_page(doc)
+
+            key = (page, " ".join(content.split()).lower())
+
+            if key in seen:
+                continue
+
+            seen.add(key)
+            available_pages.add(page)
+
+            context_parts.append(
+                f"[Page {page}]\n{content}"
+            )
 
         if not context_parts:
             return jsonify({
-                "answer": "I couldn't find relevant information in the PDF."
+                "answer": "I couldn't find this information in the uploaded PDF.",
+                "pages": []
             })
 
         context = "\n\n".join(context_parts)
-        print(context)
-        print("\n========== RETRIEVED PDF CONTEXT ==========")
-        print(context)
-        print("===========================================")
 
-        # Step 2: Prepare Gemini prompt
-        
+        print("\n========== PDF CONTEXT SENT TO GEMINI ==========")
+        print(context)
+        print("================================================")
+
+        # STEP 4: Generate the answer directly
+        # No intermediate filtering step.
+
         prompt = f"""
-        You are an AI PDF Study Assistant.
+You are an AI PDF Study Assistant.
 
-        Answer the student's question using ONLY the PDF context.
+Your task is to answer the student's exact question
+using ONLY the supplied PDF context.
 
-        Instructions:
-        1. Explain in simple English.
-        2. Identify which PDF page or pages directly support your answer.
-        3. Do not list pages that are not used in your answer.
-        4. Do not guess page numbers.
-        5. Answer using ONLY the information in the PDF context.
-        6. Include all important points relevant to the question.
-        7. Do not skip important details or examples.
-        8. Answer every part of the student's question.
-        9. Include all relevant headings and subheadings.
-        10. Do not skip any important points from the PDF context.
-        11. Include all relevant examples.
-        12. If the question asks for all types or modes, explain every type or mode found in the context.
-        13. Use simple English without changing the meaning.
-        14. Do not add information that is not present in the PDF.
-        15. At the end, write the source pages in exactly this format:
+1. UNDERSTAND THE QUESTION
 
-        Source pages: 3
+First identify the exact subject and scope of the question.
+Do not answer a different or neighbouring topic.
 
-        If multiple pages support the answer, write:
-        Source pages: 3, 4
+2. COMPLETENESS
 
-        If the answer is not available, say exactly:
-        I couldn't find this information in the uploaded PDF.
+For questions asking for types, modes, categories,
+classifications, components, characteristics, features,
+advantages, disadvantages, stages, phases or layers:
 
-        PDF Context:
-        {context}
+- Examine all supplied PDF passages.
+- Identify every relevant item in the requested topic.
+- Include every item found in the PDF.
+- Do not stop after the first two or three items.
+- Include the available explanation and examples for each item.
+- Preserve all relevant rows when information comes from a table.
+- Do not mix different classification systems.
 
-        Question: {question}
+For explanation questions, include all important information
+that directly explains the requested subject.
 
-        Answer:
-        """
+3. ANSWER LENGTH
 
-        # Step 3: Generate answer
+- "Define": Give the definition and essential clarification.
+- "Briefly explain": Give a concise explanation.
+- "Explain": Give a proper explanation with relevant points.
+- "Explain in detail": Give a comprehensive explanation
+  using the relevant information in the PDF.
+
+Do not give only a definition when a detailed explanation
+is requested.
+
+4. TOPIC RELEVANCE
+
+- Include only information needed to answer the question.
+- Do not explain unrelated topics.
+- Do not add neighbouring concepts unnecessarily.
+- Do not use outside knowledge.
+- Do not invent examples or facts.
+
+5. PDF ACCURACY
+
+- Follow the terminology used in the PDF.
+- Preserve the meaning of the original content.
+- Do not omit relevant information.
+- Use simple English.
+- Organize the answer with headings and bullet points
+  when appropriate.
+
+6. SOURCE REFERENCES
+
+Use the original page numbers provided in the context.
+At the end, write:
+
+Source pages: 3, 4
+
+Mention only pages that support your answer.
+
+If the requested information is not available, respond exactly:
+
+I couldn't find this information in the uploaded PDF.
+
+PDF CONTEXT:
+
+{context}
+
+STUDENT QUESTION:
+
+{question}
+
+Write the complete, focused answer:
+"""
+
+        # STEP 5: Call Gemini
         response = llm.invoke(prompt)
 
-        if isinstance(response.content, str):
-            answer = response.content
-        else:
-            answer = "\n".join(
-                item.get("text", "")
-                for item in response.content
-                if isinstance(item, dict)
-                and item.get("type") == "text"
-            )
+        answer = get_response_text(response)
+
+        if not answer:
+            return jsonify({
+                "answer": "I couldn't generate an answer. Please try again.",
+                "pages": []
+            })
 
         if "I couldn't find this information in the uploaded PDF." in answer:
             return jsonify({
@@ -247,21 +472,7 @@ def ask_question():
                 "pages": []
             })
 
-        # Save conversation in SQLite
-        connection = sqlite3.connect(DATABASE)
-
-        connection.execute(
-            """
-            INSERT INTO chat_history (question, answer, pages)
-            VALUES (?, ?, ?)
-            """,
-            (question, answer, ", ".join(map(str, sorted(set(pages)))))
-        )
-
-        connection.commit()
-        connection.close()
-
-        # Extract source pages from Gemini's answer
+        # STEP 6: Extract source pages
         page_match = re.search(
             r"Source pages:\s*([\d,\s]+)",
             answer,
@@ -271,14 +482,14 @@ def ask_question():
         source_pages = []
 
         if page_match:
-            source_pages = [
+            source_pages = sorted(set(
                 int(p.strip())
                 for p in page_match.group(1).split(",")
                 if p.strip().isdigit()
-                and int(p.strip()) in pages
-            ]
+                and int(p.strip()) in available_pages
+            ))
 
-        # Remove source pages from the answer text
+        # Remove source reference from answer text
         answer = re.sub(
             r"\n*Source pages:\s*[\d,\s]+",
             "",
@@ -286,15 +497,36 @@ def ask_question():
             flags=re.IGNORECASE
         ).strip()
 
+        # STEP 7: Save chat history
+        with sqlite3.connect(DATABASE) as connection:
+            connection.execute(
+                """
+                INSERT INTO chat_history (question, answer, pages)
+                VALUES (?, ?, ?)
+                """,
+                (
+                    question,
+                    answer,
+                    ", ".join(map(str, source_pages))
+                )
+            )
+
+        print("ANSWER GENERATED SUCCESSFULLY")
+        print("SOURCE PAGES:", source_pages)
+
         return jsonify({
             "answer": answer,
-            "pages": sorted(set(source_pages))
+            "pages": source_pages
         })
 
     except Exception as e:
+
+        print("ERROR IN ASK QUESTION:", str(e))
+
         return jsonify({
-            "answer": f"Error generating answer: {str(e)}"
-        })
+            "answer": f"Error generating answer: {str(e)}",
+            "pages": []
+        }), 500
 
 @app.route("/history")
 def chat_history():
